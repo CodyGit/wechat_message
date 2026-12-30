@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!--
+date: 2026-12-30 17:20
+author: cody
+description: 微信聊天记录 HTML 查看器页面
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>微信聊天记录</title>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <header class="side-head">
+      <div class="me">
+        <div class="avatar" id="me-avatar"></div>
+        <div class="me-text">
+          <div class="me-name" id="me-name">微信</div>
+          <div class="me-sub" id="me-sub"></div>
+        </div>
+      </div>
+      <input id="session-search" class="search" type="search" placeholder="搜索会话" autocomplete="off">
+    </header>
+    <div id="session-list" class="session-list"></div>
+  </aside>
+  <main id="chat">
+    <header class="chat-header">
+      <div class="chat-title" id="chat-title">选择一个会话</div>
+      <div class="chat-tools">
+        <span class="chat-count" id="chat-count"></span>
+        <input id="message-search" class="search" type="search" placeholder="搜索当前会话" autocomplete="off">
+      </div>
+    </header>
+    <div id="message-list" class="message-list">
+      <div class="empty">选择左侧会话查看聊天记录</div>
+    </div>
+  </main>
+</div>
+<div id="lightbox" class="lightbox" hidden>
+  <img id="lightbox-img" alt="">
+</div>
+<script src="data/index.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

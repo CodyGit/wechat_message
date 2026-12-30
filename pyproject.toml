@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wechat-message"
+version = "0.1.0"
+description = "导出微信 4.x 本地聊天记录（文本 / 图片 / 视频 / 语音）的 Python 库，支持 Windows 与 macOS"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "cody" }]
+keywords = ["wechat", "weixin", "chat", "export", "sqlcipher"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Topic :: Communications :: Chat",
+]
+dependencies = [
+    "cryptography>=41.0",
+    "zstandard>=0.19",
+    "lameenc>=1.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+wechat-message = "wechat_message.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["wechat_message*"]
+
+[tool.setuptools.package-data]
+wechat_message = ["bin/*", "viewer/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
