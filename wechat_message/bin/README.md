@@ -27,3 +27,20 @@
   ```bash
   cc -O2 -o find_all_keys_macos.x86_64 find_all_keys_macos.c -framework Foundation
   ```
+- 注意：WeChat 4.2（macOS）实测进程内存里已不再保留 `x'<key><salt>'` 字符串，
+  该扫描器可能匹配到 0 个密钥；此时改用下面的 LLDB hook。
+
+## macos_pbkdf_hook.py — macOS LLDB 启动 hook
+
+在重签名副本（ad-hoc + `get-task-allow`，见主 README「macOS 说明」）启动/登录阶段
+hook `CCKeyDerivationPBKDF`，把 `rounds=256000` 的 master key + salt 写入捕获文件：
+
+```bash
+lldb -w -n WeChat --batch \
+  -o "command script import $PWD/wechat_message/bin/macos_pbkdf_hook.py" \
+  -o "process continue"
+```
+
+随后打开微信副本并登录；捕获文件默认 `/tmp/wx_pbkdf_capture.txt`，每行格式为
+`<rounds> <prf> <master_key_hex> <salt_hex>`。拿到主密钥后可用
+`crypto.derive_key(master, salt)` 派生各库密钥并用 `crypto.verify_key` 校验。

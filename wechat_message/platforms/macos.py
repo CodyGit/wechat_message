@@ -4,12 +4,19 @@
 
 """macOS 平台密钥提取。
 
-macOS 上微信 4.x 的库密钥需要读取 WeChat 进程内存（task_for_pid，需 root）。
-随包分发 ``bin/find_all_keys_macos.<arch>`` 扫描器（C 源码在 bin/ 下），
-它在内存里匹配 ``x'<key><salt>'`` 形式并输出 ``all_keys.json``。
+macOS 官方 Hardened Runtime 签名 + SIP enabled 时，即使 root 也无法
+``task_for_pid`` 读取微信内存；需要 ad-hoc 签名（保留原 entitlements 并添加
+``get-task-allow``）的微信进程才能 attach。``resign_wechat()`` 提供给
+WeChat.app 重签名的辅助，但会修改原 App（TCC 权限可能失效），更稳妥的做法
+是复制一份 WeChat.app 到临时目录只重签副本，用完删除。
 
-若 task_for_pid 失败，需要给 WeChat.app 重签名（保留原权限 + get-task-allow），
-再重启微信后重试；``resign_wechat()`` 提供该辅助（等价于 wechat-cli 的做法）。
+密钥来源：
+- 旧版内存扫描：``bin/find_all_keys_macos.<arch>`` 匹配 ``x'<key><salt>'``；
+- WeChat 4.2 实测内存中已没有该字符串，需要 LLDB 在启动/登录阶段 hook
+  ``CCKeyDerivationPBKDF``，捕获 32 字节主密钥 + 各库 salt，再用 PBKDF2-SHA512
+  （256000 轮）派生每库页密钥。脚本见 ``bin/macos_pbkdf_hook.py``。
+- 图片密钥（V2 AES + XOR）不需要 root：由 kvcomm 的
+  ``key_<code>_*.statistic`` 文件名与 wxid 派生，见 ``keys.py``。
 """
 
 from __future__ import annotations
@@ -168,5 +175,6 @@ class MacOSBackend(PlatformBackend):
 
     def scan_image_key(self, account: Account,
                        probe: bytes) -> Optional[tuple[str, int]]:
-        # macOS 图片 AES 密钥的提取尚未在真机验证，留待 Mac 测试阶段实现
+        # macOS 图片密钥由 keys.py 从本地 kvcomm 文件名 + wxid 派生，
+        # 不需要读取进程内存，这里无需额外扫描。
         return None

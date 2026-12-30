@@ -42,6 +42,36 @@ def test_validate_image_key():
     assert validate_image_key(aes, b"") is False
 
 
+def test_find_image_key_from_kvcomm_macos_layout(tmp_path):
+    """macOS kvcomm 目录 + 归一化 wxid 应能反验出图片密钥。"""
+    from wechat_message.account import Account
+    from wechat_message.keys import _find_image_key_from_kvcomm
+
+    docs = tmp_path / "Documents"
+    root = docs / "xwechat_files"
+    account_dir = root / "wxid_abc_def"
+    db_dir = account_dir / "db_storage"
+    msg_dir = account_dir / "msg"
+    kvcomm = docs / "app_data" / "net" / "kvcomm"
+    for d in (db_dir, msg_dir, kvcomm):
+        d.mkdir(parents=True)
+
+    code = 2400272161
+    (kvcomm / f"key_{code}_1_test.statistic").write_bytes(b"")
+    aes, xor = derive_image_key(code, "wxid_abc")
+    probe = _v2_probe(aes)
+
+    account = Account(
+        name="wxid_abc_def", wxid="wxid_abc", root=root,
+        account_dir=account_dir, db_dir=db_dir, msg_dir=msg_dir,
+    )
+    found = _find_image_key_from_kvcomm(account, account.wxid, probe)
+    assert found == (aes, xor)
+    # 传入的 wxid 不匹配时，仍会尝试 account.wxid / 账号目录名变体
+    assert _find_image_key_from_kvcomm(account, "other", probe) == (aes, xor)
+    assert derive_image_key(code, "other") != (aes, xor)
+
+
 def test_keystore_roundtrip(tmp_path):
     path = tmp_path / "keys.json"
     store = KeyStore(path)

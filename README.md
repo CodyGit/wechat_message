@@ -114,12 +114,112 @@ client = WeChatClient(root=r"D:\wechat\xwechat_files")  # 显式指定数据根�
 
 - **Windows**：只读扫描 `Weixin.exe` 进程内存（`Config.Cipher` 对象 + cfg 主密钥），
   首次提取后写入 `~/.wechat_message/keys.json`。运行权限需不低于微信。
-- **macOS**：调用随包分发的 `find_all_keys_macos` 扫描器（需 `sudo`）；若
-  `task_for_pid` 失败，先运行 `wechat-message resign-macos` 重签名微信并重启。
-  macOS 的图片 AES 密钥提取留待 Mac 环境实测后完善（目前 macOS 上图片会标为未导出）。
+- **macOS**：微信 4.x 数据目录在
+  `~/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/<account>/`，
+  kvcomm 在 `.../Documents/app_data/net/kvcomm/`。详细权限与密钥提取说明见下方
+  「macOS 说明」。
 - 每次读取都会用页 1 的 HMAC 校验缓存密钥；新增数据库分片时优先用缓存的主密钥派生，
   派生失败才重新扫描。
 - 微信 4.x 语音为 SILK 格式，使用随包的 `silkdec` 解码后转 mp3。
+
+## macOS 说明
+
+以下结论在 macOS 26.1 (arm64) + 微信 4.2 上实测（官方 Hardened Runtime 签名）。
+
+### 1. 权限：不要直接改官方微信
+
+官方 `WeChat.app` 是 Hardened Runtime 签名（`flags=0x10000(runtime)`，
+`TeamIdentifier=5A4RE8SF68`）。当 SIP enabled 时，`task_for_pid` 对没有
+`get-task-allow` 的进程会被内核 AMFI 拒绝，即使 root / 普通用户已授予
+Terminal「开发者工具」权限也返回 `kern_return=5`；同时微信 4.2 进程内存中已
+不再以 `x'<key><salt>'` 字符串保存密钥，`find_all_keys_macos` 内存扫描器可能
+匹配到 0 个密钥。
+
+推荐的安全做法是**只操作副本，不碰官方 App**：
+
+```bash
+DST=/tmp/WeChatResigned.app
+ditto /Applications/WeChat.app "$DST"
+
+# 保留原 entitlements 并加上 get-task-allow（示例用 plistlib 修改）
+codesign -d --entitlements :- /Applications/WeChat.app > /tmp/wechat_ent.plist 2>/dev/null
+python3 - <<'PY'
+import plistlib
+p = "/tmp/wechat_ent.plist"
+raw = open(p, "rb").read()
+obj = plistlib.loads(raw[raw.find(b"<?xml"):])
+obj["com.apple.security.get-task-allow"] = True
+with open(p, "wb") as f:
+    plistlib.dump(obj, f, fmt=plistlib.FMT_XML)
+PY
+
+codesign --force --sign - --entitlements /tmp/wechat_ent.plist "$DST"
+chmod -R a-w "$DST"   # 防止运行期间被微信自动更新改写
+```
+
+退出官方微信后启动副本（`open -n "$DST"`）。副本与官方共用同一个数据目录；
+用完退出并删除副本，再打开官方微信登录即可，官方 App 始终原样保留。
+
+> `wechat-message resign-macos` 也可以原地重签名 `/Applications/WeChat.app`，
+> 但会修改官方 App：需要退出并重新登录，且可能使 TCC 授权（截图/麦克风/摄像头）
+> 失效，需要 `tccutil reset` 后重新授权。微信自动更新会恢复官方签名。能用副本
+> 方案时优先用副本。
+>
+> 另一条路是在恢复模式关闭 SIP（`csrutil disable`），之后 root/内存扫描可用；
+> 不推荐，会全局降低系统安全性。
+
+### 2. 数据库密钥：LLDB hook `CCKeyDerivationPBKDF`
+
+副本已是 ad-hoc 非 Hardened Runtime，普通用户即可 attach。因为 4.2 内存里没有
+明文 `x'<key><salt>'`，需要用随包的 `wechat_message/bin/macos_pbkdf_hook.py`
+在微信启动/登录阶段 hook `CCKeyDerivationPBKDF`，捕获主密钥 + salt：
+
+```bash
+lldb -w -n WeChat --batch \
+  -o "command script import /path/to/wechat_message/bin/macos_pbkdf_hook.py" \
+  -o "process continue" &
+open -n /tmp/WeChatResigned.app
+# 在副本窗口里登录；捕获结果写入 /tmp/wx_pbkdf_capture.txt
+```
+
+捕获文件每行格式为：
+
+```
+<rounds> <prf> <master_key_hex> <salt_hex>
+```
+
+`rounds=256000`、`prf=5`(SHA512) 的记录即为 SQLCipher 密钥派生调用：32 字节
+`master_key` + 16 字节 `salt`。每个数据库的页密钥为
+`PBKDF2-HMAC-SHA512(master_key, salt, 256000, 32)`，可用 `crypto.verify_key`
+通过页 1 的 HMAC 校验。实测 21/21 个库全部校验通过，`PRAGMA quick_check` 正常。
+
+拿到主密钥后，按 `~/.wechat_message/keys.json` 格式缓存（`master_key` 与各
+`db_keys`），之后读取/解密/导出都不需要 root 或微信运行。截获完成后退出并删除
+重签名副本即可，注意捕获文件里有密钥，用后删除。
+
+### 3. 图片密钥：不需要 root，自动从 kvcomm 派生
+
+本地 `msg/attach/**/Img/*.dat` 是加密文件（V2：头部 magic
+`\x07\x08V2\x08\x07` + AES-ECB + 尾部 XOR），不是明文图片。图片密钥与数据库
+密钥相互独立，由 macOS 的 kvcomm 目录派生：
+
+```text
+~/Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/net/kvcomm/
+  key_<code>_*.statistic
+```
+
+读取文件名里的 `<code>`，计算：
+
+- `image_aes = md5(str(code) + wxid).hexdigest()[:16]`
+- `image_xor = code & 0xff`
+
+并用 V2 `.dat` 第 `0x0F..0x1F` 的 16 字节密文块（AES-ECB 解密后应为
+JPEG/PNG/GIF/WEBP/wxgf 头）反验候选。本项目 `keys.py` 会自动搜索 Windows 与
+macOS 的 kvcomm 路径并尝试归一化 wxid / 原始账号目录名，因此无需 root。
+实测 `code=2400272161`、wxid 去掉 `_xxxx` 后缀后命中，原图/中图/缩略图
+均可正确解密；`.wxgf` 为微信 HEVC 容器，需要 ffmpeg 才能转换查看。
+若 kvcomm 目录不存在，图片密钥无法按此方式派生（`keys.json` 可手动写入
+`image_aes` / `image_xor` / `cfg_dword`）。
 
 ## 开发与测试
 

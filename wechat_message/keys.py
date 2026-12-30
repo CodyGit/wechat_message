@@ -176,19 +176,45 @@ def image_probe(account: Account) -> Optional[bytes]:
     return None
 
 
-def _kvcomm_candidates(account: Account) -> list[int]:
-    """从 kvcomm 的 ``key_<code>_*.statistic`` 文件名读取候选 cfgDword。"""
+def _kvcomm_dirs(account: Account) -> list[Path]:
+    """收集可能的 kvcomm 目录（Windows 与 macOS 布局）。"""
     dirs: list[Path] = []
     for env in ("APPDATA", "LOCALAPPDATA"):
         base = os.environ.get(env)
         if base:
-            roots = [Path(base) / "Tencent" / "xwechat"]
-            for r in roots:
-                if r.is_dir():
-                    dirs.extend(p for p in r.rglob("kvcomm") if p.is_dir())
-    for anchor in (account.root, account.account_dir):
-        if anchor and anchor.is_dir():
+            r = Path(base) / "Tencent" / "xwechat"
+            if r.is_dir():
+                dirs.extend(p for p in r.rglob("kvcomm") if p.is_dir())
+
+    anchors = [a for a in (account.root, account.account_dir) if a]
+    # 兼容旧布局：与账号目录同级的 kvcomm
+    for anchor in anchors:
+        if anchor.is_dir():
             dirs.extend(p for p in anchor.parent.glob("kvcomm") if p.is_dir())
+    # macOS：<Documents>/app_data/net/kvcomm（wx 4.x）
+    for anchor in anchors:
+        for base in (anchor, anchor.parent):
+            if not base or not base.is_dir():
+                continue
+            for rel in (("app_data", "net", "kvcomm"),
+                        ("xwechat", "net", "kvcomm")):
+                p = base.joinpath(*rel)
+                if p.is_dir():
+                    dirs.append(p)
+    if sys.platform == "darwin":
+        container = (Path.home() / "Library/Containers/com.tencent.xinWeChat"
+                     / "Data/Documents")
+        for rel in (("app_data", "net", "kvcomm"),
+                    ("xwechat", "net", "kvcomm")):
+            p = container.joinpath(*rel)
+            if p.is_dir():
+                dirs.append(p)
+    return list(dict.fromkeys(dirs))
+
+
+def _kvcomm_candidates(account: Account) -> list[int]:
+    """从 kvcomm 的 ``key_<code>_*.statistic`` 文件名读取候选 cfgDword。"""
+    dirs = _kvcomm_dirs(account)
     entries: list[tuple[float, int]] = []
     seen: set[int] = set()
     for d in dict.fromkeys(dirs):
@@ -217,10 +243,16 @@ def _kvcomm_candidates(account: Account) -> list[int]:
 
 def _find_image_key_from_kvcomm(account: Account, wxid: str,
                                 probe: bytes) -> Optional[tuple[str, int]]:
+    """遍历 kvcomm 候选 code 与 wxid 变体（归一化 / 原始账号目录名）反验图片密钥。"""
+    wxids: list[str] = []
+    for cand in (wxid, account.wxid, account.name):
+        if cand and cand not in wxids:
+            wxids.append(cand)
     for code in _kvcomm_candidates(account):
-        aes, xor = derive_image_key(code, wxid)
-        if validate_image_key(aes, probe):
-            return aes, xor
+        for cand in wxids:
+            aes, xor = derive_image_key(code, cand)
+            if validate_image_key(aes, probe):
+                return aes, xor
     return None
 
 
