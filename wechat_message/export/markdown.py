@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from ..models import Message  # noqa: F401  (类型引用)
 
@@ -18,6 +19,14 @@ def _fmt_time(ts: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
 
 
+def _md_path(path: str) -> str:
+    """Markdown 位于 markdown/ 子目录，媒体路径从导出根目录起算，需加 ../ 前缀。
+
+    文件名可能含空格、括号（()）或中文，按 URL 规则转义，避免破坏 Markdown 链接。
+    """
+    return "../" + quote(path, safe="/")
+
+
 def _msg_lines(msg: dict, sender_name: str) -> list[str]:
     t = msg.get("type")
     content = msg.get("content") or ""
@@ -25,13 +34,13 @@ def _msg_lines(msg: dict, sender_name: str) -> list[str]:
     path = media.get("path")
     lines: list[str] = []
     if t == "image" and path:
-        lines.append(f"![图片]({path})")
+        lines.append(f"![图片]({_md_path(path)})")
     elif t == "video" and path:
-        lines.append(f"[视频]({path})")
+        lines.append(f"[视频]({_md_path(path)})")
     elif t == "voice" and path:
-        lines.append(f"[语音]({path})")
+        lines.append(f"[语音]({_md_path(path)})")
     elif t == "file" and path:
-        lines.append(f"[文件: {media.get('name') or content}]({path})")
+        lines.append(f"[文件: {media.get('name') or content}]({_md_path(path)})")
     elif t == "quote":
         lines.append(content)
         quote = (msg.get("data") or {}).get("quote") or {}

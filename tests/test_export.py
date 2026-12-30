@@ -111,3 +111,18 @@ def test_export_only_json(tmp_path):
     assert (tmp_path / "data" / "sessions.json").is_file()
     assert not (tmp_path / "index.html").exists()
     assert not (tmp_path / "markdown").exists()
+
+
+def test_markdown_media_links_are_relative_to_markdown_dir(tmp_path):
+    client = _FakeClient()
+    client._messages["wxid_a"] = [
+        Message(local_id=1, server_id=0, shard="message_0.db",
+                username="wxid_a", sender="wxid_a", timestamp=1794018100,
+                type="image", type_code=3, content="[图片]", raw="",
+                media={"kind": "image", "md5": "abc",
+                       "path": "media/images/wxid_a/abc.jpg"}),
+    ]
+    export_chats(client, tmp_path, formats=("markdown",), media=False)
+    key = session_key("wxid_a")
+    md = (tmp_path / "markdown" / f"{key}.md").read_text(encoding="utf-8")
+    assert "![图片](../media/images/wxid_a/abc.jpg)" in md
