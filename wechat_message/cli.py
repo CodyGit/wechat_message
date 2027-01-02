@@ -9,11 +9,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import threading
 from pathlib import Path
 
 from .account import AccountNotFoundError, list_accounts
-from .client import WeChatClient
+from .client import WeChatClient, _time_range
 
 
 def _cmd_accounts(args) -> int:
@@ -36,10 +35,8 @@ def _cmd_keys(args) -> int:
         print(f"  {rel}")
     if keys.master_key:
         print("主密钥: 已缓存")
-    if keys.cfg_dword is not None:
-        print(f"cfg_dword: {keys.cfg_dword}")
     if keys.image_aes:
-        print(f"图片密钥: aes={keys.image_aes!r} xor={keys.image_xor}")
+        print("图片密钥: 已获取")
     else:
         print("图片密钥: 未获取（图片解密不可用）")
     print(f"密钥缓存: {client.key_store.path}")
@@ -51,7 +48,10 @@ def _cmd_sessions(args) -> int:
                           keys_file=args.keys_file)
     sessions = client.list_sessions(limit=args.limit)
     if args.json:
-        print(json.dumps([s.to_dict() for s in sessions], ensure_ascii=False, indent=2))
+        rows = [s.to_dict() for s in sessions]
+        for row in rows:
+            row.pop("draft", None)
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
         return 0
     for s in sessions:
         kind = "群" if s.is_group else "单聊"
@@ -60,6 +60,10 @@ def _cmd_sessions(args) -> int:
 
 
 def _cmd_export(args) -> int:
+    from .export import check_output_dir
+
+    check_output_dir(Path(args.output))
+    start, end = _time_range(args.start, args.end)
     client = WeChatClient(account=args.account, root=args.root,
                           keys_file=args.keys_file)
     formats = [f.strip() for f in args.format.split(",") if f.strip()]
@@ -78,12 +82,14 @@ def _cmd_export(args) -> int:
             print(f"\r[{pct:3d}%] {done}/{total} {label[:40]:<40}", end="", flush=True)
 
     result = client.export(args.output, usernames=usernames, formats=formats,
-                           media=media, start=args.start, end=args.end,
+                           media=media, start=start, end=end,
                            progress=progress)
     print()
     print(f"导出完成: {result.output}")
     print(f"会话: {result.sessions}  消息: {result.messages}  媒体文件: {result.media_exported}")
     print(f"格式: {', '.join(result.formats)}")
+    if result.empty_sessions:
+        print(f"提示: {result.empty_sessions} 个会话在指定范围内没有消息", file=sys.stderr)
     return 0
 
 
@@ -144,16 +150,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_sessions)
 
     p = sub.add_parser("export", help="导出会话（原始 JSON + Markdown + Web 查看器）")
-    p.add_argument("--user", action="append", default=[],
-                   help="要导出的会话 username，可重复；不传则导出全部会话")
-    p.add_argument("--all", action="store_true", help="导出全部会话（默认行为）")
-    p.add_argument("-o", "--output", default="wechat_export", help="输出目录")
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument("--user", action="append", default=[],
+                           help="要导出的会话 username，可重复")
+    selection.add_argument("--all", action="store_true", help="导出全部会话（默认行为）")
+    p.add_argument("-o", "--output", default="wechat_export", help="新目录或空目录")
     p.add_argument("--format", default="json,markdown,html",
                    help="导出格式，逗号分隔: json,markdown,html")
     p.add_argument("--media", default="all",
                    help="媒体种类: all | none | image,video,voice,file")
     p.add_argument("--start", help="起始时间（YYYY-MM-DD）")
-    p.add_argument("--end", help="结束时间（YYYY-MM-DD）")
+    p.add_argument("--end", help="结束时间（YYYY-MM-DD 包含当天，也可指定时分秒）")
     p.set_defaults(func=_cmd_export)
 
     p = sub.add_parser("serve", help="本地启动 HTTP 服务预览导出结果")
@@ -179,7 +186,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args) or 0
-    except AccountNotFoundError as exc:
+    except (AccountNotFoundError, ValueError, OSError) as exc:
         print(f"错误: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

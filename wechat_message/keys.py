@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,16 +107,16 @@ class KeyStore:
             "version": KEYS_VERSION,
             "accounts": {n: k.to_json() for n, k in self._accounts.items()},
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
-        os.replace(tmp, self.path)
-        if sys.platform != "win32":
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # 在写入敏感信息之前就限制权限。在 Windows 上先关闭句柄再替换。
+        tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8",
+                                          dir=self.path.parent, delete=False)
+        try:
+            with tmp:
+                json.dump(payload, tmp, ensure_ascii=False, indent=2)
+            os.replace(tmp.name, self.path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
 
     def get(self, account_name: str) -> Optional[AccountKeys]:
         return self._accounts.get(account_name)

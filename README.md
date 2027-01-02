@@ -72,6 +72,19 @@ client = WeChatClient(account="DXdanxing_7beb")        # 账号目录名或 wxid
 client = WeChatClient(root=r"D:\wechat\xwechat_files")  # 显式指定数据根目录
 ```
 
+## 导出范围与隐私
+
+- 每次选择新目录或空目录。已有内容时程序会停止并保留原文件，避免把多次导出的数据混在一起。
+- 起止时间包含边界。只填写结束日期时会包含本地时间的整个结束日，填写时分秒时精确到指定时刻。
+- 指定的会话不在列表中且范围内查不到消息时，导出会报错。已知会话没有匹配消息时会计入
+  `ExportResult.empty_sessions`。按时间筛选全部会话时，索引省略没有匹配消息的会话。
+- 联系人索引只保留相关会话和发言者的标识与显示名。显示名可能包含个人备注。
+  会话摘要取自本次导出的消息，不导出草稿、未读数和本机账号目录。
+- 消息按会话写出，查看器每页最多显示 200 条。搜索覆盖整个当前会话。
+  单个会话仍需完整加载，超大群聊可按时间分批归档。
+- 新规则不会修改以前生成的文件。分享前请检查消息原文、引用、发言者标识及附件。
+  本地密钥缓存仍为敏感文件，不要放进导出目录、同步文件夹或分享包。
+
 ## 导出目录结构
 
 ```
@@ -80,7 +93,7 @@ client = WeChatClient(root=r"D:\wechat\xwechat_files")  # 显式指定数据根�
 ├── assets/                    # app.js / style.css
 ├── data/
 │   ├── account.json           # 账号信息
-│   ├── contacts.json          # 联系人（wxid -> 昵称/备注/...）
+│   ├── contacts.json          # 相关会话和发言者的 username 与 display_name
 │   ├── sessions.json          # 会话列表
 │   ├── messages/<key>.json    # 每个会话的完整消息
 │   ├── index.js               # 查看器数据（sessions + contacts）

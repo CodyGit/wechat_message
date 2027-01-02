@@ -12,11 +12,11 @@ from pathlib import Path
 
 def _write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                    encoding="utf-8")
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def export_json(out_dir: Path, dataset: dict) -> None:
+def write_index(out_dir: Path, dataset: dict) -> None:
     data_dir = out_dir / "data"
     _write_json(data_dir / "account.json", dataset["account"])
     _write_json(data_dir / "contacts.json", {
@@ -29,6 +29,14 @@ def export_json(out_dir: Path, dataset: dict) -> None:
         "account": dataset["account"]["wxid"],
         "sessions": dataset["sessions"],
     })
-    msg_dir = data_dir / "messages"
-    for username, payload in dataset["messages"].items():
-        _write_json(msg_dir / f"{payload['key']}.json", payload)
+
+
+def write_messages(out_dir: Path, payload: dict) -> None:
+    _write_json(out_dir / "data" / "messages" / f"{payload['key']}.json", payload)
+
+
+def export_json(out_dir: Path, dataset: dict) -> None:
+    """兼容直接传入完整数据集的调用方。"""
+    write_index(out_dir, dataset)
+    for payload in dataset["messages"].values():
+        write_messages(out_dir, payload)

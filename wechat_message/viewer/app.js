@@ -9,13 +9,16 @@
   var CONTACTS = INDEX.contacts || {};
   var SESSIONS = INDEX.sessions || [];
   var SELF = INDEX.self || {};
-  var SELF_USERNAME = SELF.username || '';
+  var PAGE_SIZE = 200;
+  var searchTimer;
 
   var state = {
     currentUser: null,
     currentSession: null,
     filter: '',
     messages: null,       // 当前会话的消息数组
+    matches: [],
+    pageEnd: 0,
     sessionFilter: ''
   };
 
@@ -121,10 +124,13 @@
 
   // ---------------- 会话选择与消息加载 ----------------
   function selectSession(username) {
+    clearTimeout(searchTimer);
     state.currentUser = username;
     state.currentSession = SESSIONS.filter(function (s) { return s.username === username; })[0] || null;
     state.filter = '';
     state.messages = null;
+    state.matches = [];
+    document.getElementById('message-pager').hidden = true;
     document.getElementById('message-search').value = '';
     renderSessions();
     updateChatHeader();
@@ -135,7 +141,7 @@
     loadMessages(state.currentSession).then(function (messages) {
       if (state.currentUser !== username) return;
       state.messages = messages || [];
-      renderMessages();
+      filterMessages();
     }).catch(function (err) {
       if (state.currentUser !== username) return;
       list.innerHTML = '';
@@ -152,11 +158,17 @@
       var script = document.createElement('script');
       script.src = 'data/messages/' + session.key + '.js';
       script.onload = function () {
+        script.remove();
         var got = window.__WM_MESSAGES && window.__WM_MESSAGES[session.username];
-        if (got) resolve(got.messages || []);
-        else reject(new Error('消息数据为空'));
+        if (!got) { reject(new Error('消息数据为空')); return; }
+        // 只保留当前会话的引用，切换时允许浏览器回收上一份数据。
+        delete window.__WM_MESSAGES[session.username];
+        resolve(got.messages || []);
       };
-      script.onerror = function () { reject(new Error('无法加载 ' + script.src)); };
+      script.onerror = function () {
+        script.remove();
+        reject(new Error('无法加载 ' + script.src));
+      };
       document.head.appendChild(script);
     });
   }
@@ -172,33 +184,45 @@
     }
     title.textContent = s.display_name || displayName(s.username) || s.username;
     var n = state.messages ? state.messages.length : (s.message_count || 0);
-    count.textContent = n ? (n + ' 条消息') : '';
+    count.textContent = state.filter && state.messages
+      ? ('匹配 ' + state.matches.length + ' / ' + n + ' 条')
+      : (n ? (n + ' 条消息') : '');
   }
 
   // ---------------- 消息渲染 ----------------
   function matchesFilter(msg) {
-    var q = state.filter.trim().toLowerCase();
-    if (!q) return true;
     var parts = [msg.content || '', msg.raw || '', senderName(msg)];
     if (msg.data) {
       try { parts.push(JSON.stringify(msg.data)); } catch (e) { /* ignore */ }
     }
-    return parts.join('\n').toLowerCase().indexOf(q) >= 0;
+    return parts.join('\n').toLowerCase().indexOf(state.filter) >= 0;
   }
 
-  function renderMessages() {
+  function filterMessages() {
+    state.filter = document.getElementById('message-search').value.trim().toLowerCase();
+    state.matches = state.filter ? state.messages.filter(matchesFilter) : state.messages;
+    state.pageEnd = state.matches.length;
+    updateChatHeader();
+    renderMessages();
+  }
+
+  function renderMessages(scrollToTop) {
     var list = document.getElementById('message-list');
     list.innerHTML = '';
-    var messages = state.messages || [];
-    var filtered = messages.filter(matchesFilter);
-    if (!filtered.length) {
+    var total = state.matches.length;
+    var start = Math.max(0, state.pageEnd - PAGE_SIZE);
+    document.getElementById('message-pager').hidden = total <= PAGE_SIZE;
+    if (!total) {
       list.appendChild(el('div', 'empty',
-        messages.length ? '没有匹配的消息' : '这个会话还没有消息'));
-      updateChatHeader();
+        state.messages.length ? '没有匹配的消息' : '这个会话还没有消息'));
       return;
     }
+    document.getElementById('older').disabled = start === 0;
+    document.getElementById('newer').disabled = state.pageEnd === total;
+    document.getElementById('message-range').textContent =
+      (start + 1) + '–' + state.pageEnd + ' / ' + total;
     var prevTs = 0;
-    filtered.forEach(function (msg) {
+    state.matches.slice(start, state.pageEnd).forEach(function (msg) {
       var ts = msg.timestamp || 0;
       if (!prevTs || ts - prevTs > 300) {
         list.appendChild(el('div', 'time-sep', fmtFull(ts)));
@@ -210,8 +234,7 @@
       }
       list.appendChild(renderMessageRow(msg));
     });
-    updateChatHeader();
-    list.scrollTop = list.scrollHeight;
+    list.scrollTop = scrollToTop ? 0 : list.scrollHeight;
   }
 
   function renderMessageRow(msg) {
@@ -385,9 +408,17 @@
       renderSessions();
     });
 
-    document.getElementById('message-search').addEventListener('input', function (e) {
-      state.filter = e.target.value || '';
-      if (state.messages) renderMessages();
+    document.getElementById('message-search').addEventListener('input', function () {
+      clearTimeout(searchTimer);
+      if (state.messages) searchTimer = setTimeout(filterMessages, 150);
+    });
+    document.getElementById('older').addEventListener('click', function () {
+      state.pageEnd -= PAGE_SIZE;
+      renderMessages();
+    });
+    document.getElementById('newer').addEventListener('click', function () {
+      state.pageEnd += PAGE_SIZE;
+      renderMessages(true);
     });
 
     initLightbox();

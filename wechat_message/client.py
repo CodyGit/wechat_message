@@ -6,8 +6,7 @@
 
 from __future__ import annotations
 
-import shutil
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -18,7 +17,7 @@ from .models import Contact, Message, Session
 from .parser import parse_message
 
 
-def _to_unix(value) -> Optional[int]:
+def _to_unix(value, *, end_of_day: bool = False) -> Optional[int]:
     """把 int / datetime / "YYYY-MM-DD[ HH:MM[:SS]]" 转成 unix 秒。"""
     if value is None:
         return None
@@ -33,10 +32,22 @@ def _to_unix(value) -> Optional[int]:
         return int(s)
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
-            return int(datetime.strptime(s, fmt).timestamp())
+            parsed = datetime.strptime(s, fmt)
         except ValueError:
             continue
+        if end_of_day and fmt == "%Y-%m-%d":
+            # 消息时间精确到秒。按本地日历取次日零点，兼容夏令时切换。
+            return int((parsed + timedelta(days=1)).timestamp()) - 1
+        return int(parsed.timestamp())
     raise ValueError(f"无法解析时间: {value!r}")
+
+
+def _time_range(start, end) -> tuple[Optional[int], Optional[int]]:
+    start_ts = _to_unix(start)
+    end_ts = _to_unix(end, end_of_day=True)
+    if start_ts is not None and end_ts is not None and start_ts > end_ts:
+        raise ValueError("起始时间不能晚于结束时间")
+    return start_ts, end_ts
 
 
 class WeChatClient:
@@ -117,8 +128,7 @@ class WeChatClient:
     def get_messages(self, username: str,
                      start: Optional[int | str | datetime] = None,
                      end: Optional[int | str | datetime] = None) -> list[Message]:
-        start_ts = _to_unix(start)
-        end_ts = _to_unix(end)
+        start_ts, end_ts = _time_range(start, end)
         selfw = self.username
         out: list[Message] = []
         for row in self.db.messages(username):
@@ -143,11 +153,11 @@ class WeChatClient:
         """导出会话数据到目录。
 
         Args:
-            output: 输出目录。
+            output: 新目录或空目录。已有文件时拒绝写入。
             usernames: 要导出的会话 username 列表；None 表示全部会话。
             formats: 包含 ``json`` / ``markdown`` / ``html``。
             media: True/False，或媒体种类集合（image/video/voice/file）。
-            start / end: 时间过滤（int / datetime / "YYYY-MM-DD"）。
+            start / end: 含首尾的时间范围，结束日期未指定时间时包含当天。
             progress: 可选回调 ``progress(done, total, label)``。
         """
         from .export import export_chats

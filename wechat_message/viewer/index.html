@@ -34,6 +34,11 @@ description: 微信聊天记录 HTML 查看器页面
         <input id="message-search" class="search" type="search" placeholder="搜索当前会话" autocomplete="off">
       </div>
     </header>
+    <nav id="message-pager" class="message-pager" aria-label="消息翻页" hidden>
+      <button id="older" type="button">上一页</button>
+      <span id="message-range" aria-live="polite"></span>
+      <button id="newer" type="button">下一页</button>
+    </nav>
     <div id="message-list" class="message-list">
       <div class="empty">选择左侧会话查看聊天记录</div>
     </div>
